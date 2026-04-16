@@ -1,0 +1,151 @@
+services:
+  api:
+    build:
+      context: ./loyalty-api
+      dockerfile: Dockerfile
+      target: production
+    container_name: loyalty_api
+    restart: unless-stopped
+    working_dir: /var/www
+    volumes:
+      - ./loyalty-api:/var/www
+      - api_storage:/var/www/storage
+      - api_public:/var/www/public
+    networks:
+      - loyalty_network
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - ./loyalty-api/.env
+
+  nginx:
+    image: nginx:stable-alpine
+    container_name: loyalty_nginx
+    restart: unless-stopped
+    ports:
+      - "8000:80"
+    volumes:
+      - ./loyalty-api/docker/nginx/default.conf:/etc/nginx/conf.d/default.conf
+      - api_storage:/var/www/storage:ro
+      - api_public:/var/www/public:ro
+    networks:
+      - loyalty_network
+    depends_on:
+      - api
+
+  mysql:
+    image: mysql:8.0
+    container_name: loyalty_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      MYSQL_DATABASE: ${DB_DATABASE}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "${DB_PORT_EXTERNAL:-3307}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - loyalty_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: loyalty_rabbitmq
+    restart: unless-stopped
+    ports:
+      - "${RABBITMQ_PORT_EXTERNAL:-5672}:5672"
+      - "${RABBITMQ_MGNT_PORT_EXTERNAL:-15672}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+      RABBITMQ_DEFAULT_VHOST: /
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - loyalty_network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  queue-worker:
+    build:
+      context: ./loyalty-api
+      dockerfile: Dockerfile
+      target: production
+    container_name: loyalty_queue_worker
+    restart: unless-stopped
+    working_dir: /var/www
+    volumes:
+      - ./loyalty-api:/var/www
+      - api_storage:/var/www/storage
+    command: php artisan queue:work rabbitmq --sleep=3 --tries=3 --timeout=90
+    networks:
+      - loyalty_network
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    env_file:
+      - ./loyalty-api/.env
+
+  reverb:
+    build:
+      context: ./loyalty-api
+      dockerfile: Dockerfile
+      target: production
+    container_name: loyalty_reverb
+    restart: unless-stopped
+    working_dir: /var/www
+    volumes:
+      - ./loyalty-api:/var/www
+      - api_storage:/var/www/storage
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080 --no-interaction
+    ports:
+      - "8080:8080"
+    networks:
+      - loyalty_network
+    depends_on:
+      mysql:
+        condition: service_healthy
+    env_file:
+      - ./loyalty-api/.env
+
+  frontend:
+    build:
+      context: ./loyalty-frontend
+      dockerfile: Dockerfile
+      target: production
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+        VITE_REVERB_APP_KEY: ${REVERB_APP_KEY}
+        VITE_REVERB_HOST: ${VITE_REVERB_HOST:-localhost}
+        VITE_REVERB_PORT: ${VITE_REVERB_PORT:-8080}
+        VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-ws}
+    container_name: loyalty_frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT_EXTERNAL:-3000}:80"
+    networks:
+      - loyalty_network
+
+volumes:
+  mysql_data:
+  rabbitmq_data:
+  api_storage:
+  api_public:
+
+networks:
+  loyalty_network:
+    driver: bridge
