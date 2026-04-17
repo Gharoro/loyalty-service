@@ -8,6 +8,7 @@ A high performance React dashboard for monitoring and managing customer loyalty 
 - **Zustand**: Lightweight global state for authentication and UI preferences.
 - **Vitest + RTL**: A modern testing stack providing fast feedback and focusing on user centric testing (accessibility and roles).
 - **Real-time UI**: Integrated with Laravel Echo to listen for backend events and update the UI instantly without page refreshes.
+- **Mock Authentication Flow**: Uses a simple in memory login system for Customers and Admins.
 
 ## Setup Instructions
 
